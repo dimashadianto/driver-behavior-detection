@@ -1,548 +1,586 @@
-const $ = id => document.getElementById(id);
+(() => {
+  "use strict";
 
-// =====================================
-// INFORMASI KELAS
-// =====================================
+  const $ = (id) => document.getElementById(id);
 
-const META = {
-  fokus: {
-    label: "Fokus",
-    icon: "🎯",
-    color: "#16a34a",
-    level: "Aman",
-    note: "Pengendara terlihat fokus ke jalan."
-  },
-  mengantuk: {
-    label: "Mengantuk",
-    icon: "😴",
-    color: "#d97706",
-    level: "Waspada",
-    note: "Terdeteksi tanda kelelahan. Sebaiknya beristirahat."
-  },
-  merokok: {
-    label: "Merokok",
-    icon: "🚬",
-    color: "#dc2626",
-    level: "Berisiko",
-    note: "Pengendara terdeteksi sedang merokok."
-  },
-  dengan_hp: {
-    label: "Dengan HP",
-    icon: "📱",
-    color: "#7c3aed",
-    level: "Berisiko",
-    note: "Pengendara terdeteksi memakai ponsel."
-  }
-};
+  const fileInput = $("file");
+  const drop = $("drop");
+  const preview = $("preview");
+  const placeholder = $("ph");
+  const tombolPrediksi = $("go");
+  const tombolReset = $("reset");
 
-const meta = k => META[k] || {
-  label: String(k).replace(/_/g, " "),
-  icon: "🔍",
-  color: "#2563eb",
-  level: "",
-  note: ""
-};
+  let fileTerpilih = null;
+  let urlPreview = null;
+  let urlConfusionAktif = "";
 
-// =====================================
-// ELEMEN DAN VARIABEL
-// =====================================
+  const MAX_SIZE = 15 * 1024 * 1024;
 
-let berkas = null;
-let objectUrl = null;
-let previewToken = 0;
-
-const drop = $("drop");
-const input = $("file");
-const preview = $("preview");
-const placeholder = $("ph");
-const tombolPrediksi = $("go");
-const tombolReset = $("reset");
-const hasil = $("hasil");
-const hasilGambar = $("hasilGambar");
-
-if (
-  !drop ||
-  !input ||
-  !preview ||
-  !placeholder ||
-  !tombolPrediksi ||
-  !tombolReset ||
-  !hasil ||
-  !hasilGambar
-) {
-  console.error(
-    "Elemen halaman tidak ditemukan. Periksa kembali ID pada index.html."
-  );
-} else {
-
-  // =====================================
-  // UPLOAD GAMBAR
-  // =====================================
-
-  // Klik area upload untuk membuka File Explorer
-  drop.addEventListener("click", event => {
-    if (event.target.closest("button")) return;
-    input.click();
-  });
-
-  // Dukungan keyboard
-  drop.addEventListener("keydown", event => {
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      input.click();
+  const kelasInfo = {
+    "dengan hp": {
+      label: "Dengan HP",
+      icon: "📱",
+      color: "#f59e0b",
+      note: "Pengendara terdeteksi menggunakan handphone."
+    },
+    "fokus": {
+      label: "Fokus",
+      icon: "🎯",
+      color: "#16a34a",
+      note: "Pengendara terdeteksi fokus pada jalan."
+    },
+    "mengantuk": {
+      label: "Mengantuk",
+      icon: "😴",
+      color: "#a855f7",
+      note: "Pengendara terdeteksi mengantuk."
+    },
+    "merokok": {
+      label: "Merokok",
+      icon: "🚬",
+      color: "#ef4444",
+      note: "Pengendara terdeteksi sedang merokok."
     }
-  });
+  };
 
-  input.addEventListener("click", event => {
-    event.stopPropagation();
-  });
-
-  // Memilih gambar
-  input.addEventListener("change", () => {
-    if (input.files && input.files.length > 0) {
-      pilih(input.files[0]);
-    }
-  });
-
-  // Drag and drop
-  ["dragenter", "dragover"].forEach(eventName => {
-    drop.addEventListener(eventName, event => {
-      event.preventDefault();
-      event.stopPropagation();
-      drop.classList.add("over");
-    });
-  });
-
-  ["dragleave", "drop"].forEach(eventName => {
-    drop.addEventListener(eventName, event => {
-      event.preventDefault();
-      event.stopPropagation();
-      drop.classList.remove("over");
-    });
-  });
-
-  drop.addEventListener("drop", event => {
-    const file = event.dataTransfer.files[0];
-
-    if (file) {
-      pilih(file);
-    }
-  });
-
-  // =====================================
-  // PREVIEW GAMBAR
-  // =====================================
-
-  function bersihkanPreview() {
-    previewToken++;
-
-    preview.onload = null;
-    preview.onerror = null;
-    preview.removeAttribute("src");
-
-    if (objectUrl) {
-      URL.revokeObjectURL(objectUrl);
-      objectUrl = null;
-    }
+  function normalisasiKelas(nama) {
+    return String(nama || "")
+      .toLowerCase()
+      .replaceAll("_", " ")
+      .trim();
   }
 
-  function pilih(file) {
-    if (!file || !file.type.startsWith("image/")) {
-      alert("Silakan pilih file gambar.");
+  function meta(nama) {
+    const key = normalisasiKelas(nama);
+
+    return kelasInfo[key] || {
+      label: nama,
+      icon: "•",
+      color: "#64748b",
+      note: "Hasil klasifikasi model."
+    };
+  }
+
+  function persen(nilai, digit = 2) {
+    const angka = Number(nilai);
+    return Number.isFinite(angka)
+      ? `${angka.toFixed(digit)}%`
+      : "--";
+  }
+
+  function escapeHTML(value) {
+    return String(value ?? "").replace(/[&<>"']/g, (char) => ({
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#039;"
+    })[char]);
+  }
+
+  function tampilkanPreview(file) {
+    if (!file) return;
+
+    if (!file.type.startsWith("image/")) {
+      alert("File harus berupa gambar.");
       return;
     }
 
-    if (file.size > 15 * 1024 * 1024) {
+    if (file.size > MAX_SIZE) {
       alert("Ukuran gambar maksimal 15 MB.");
       return;
     }
 
-    bersihkanPreview();
+    fileTerpilih = file;
 
-    berkas = file;
-    input.value = "";
+    if (urlPreview) {
+      URL.revokeObjectURL(urlPreview);
+    }
 
-    const tokenSaatIni = previewToken;
+    urlPreview = URL.createObjectURL(file);
 
-    objectUrl = URL.createObjectURL(file);
+    preview.src = urlPreview;
+    preview.style.display = "block";
+    placeholder.style.display = "none";
 
-    preview.onload = () => {
-      if (tokenSaatIni !== previewToken) return;
+    tombolPrediksi.disabled = false;
 
-      preview.style.display = "block";
-      placeholder.style.display = "none";
-      tombolPrediksi.disabled = false;
-    };
-
-    preview.onerror = () => {
-      if (tokenSaatIni !== previewToken) return;
-
-      alert("Gambar tidak dapat ditampilkan. Coba pilih gambar lain.");
-      resetGambar();
-    };
-
-    preview.src = objectUrl;
-
-    hasil.innerHTML =
-      '<div class="empty">Gambar siap diprediksi.</div>';
-
-    hasilGambar.innerHTML =
-      '<div class="empty">Foto hasil prediksi akan tampil di sini.</div>';
+    resetHasilPrediksi();
   }
 
-  // =====================================
-  // RESET GAMBAR
-  // =====================================
+  drop.addEventListener("click", () => fileInput.click());
+
+  drop.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      fileInput.click();
+    }
+  });
+
+  fileInput.addEventListener("change", () => {
+    const file = fileInput.files?.[0];
+    tampilkanPreview(file);
+  });
+
+  drop.addEventListener("dragover", (event) => {
+    event.preventDefault();
+    drop.classList.add("dragover");
+  });
+
+  drop.addEventListener("dragleave", () => {
+    drop.classList.remove("dragover");
+  });
+
+  drop.addEventListener("drop", (event) => {
+    event.preventDefault();
+    drop.classList.remove("dragover");
+
+    const file = event.dataTransfer.files?.[0];
+    if (!file) return;
+
+    tampilkanPreview(file);
+
+    try {
+      const transfer = new DataTransfer();
+      transfer.items.add(file);
+      fileInput.files = transfer.files;
+    } catch (error) {
+      console.warn("Tidak dapat menyinkronkan file input:", error);
+    }
+  });
+
+  function resetHasilPrediksi() {
+    $("hasilGambarAll").innerHTML =
+      '<div class="empty">Foto hasil prediksi ALL akan tampil di sini.</div>';
+    $("hasilGambarKelompok").innerHTML =
+      '<div class="empty">Foto hasil prediksi KELOMPOK akan tampil di sini.</div>';
+    $("hasilAll").innerHTML =
+      '<div class="empty">Hasil klasifikasi ALL akan tampil di sini.</div>';
+    $("hasilKelompok").innerHTML =
+      '<div class="empty">Hasil klasifikasi KELOMPOK akan tampil di sini.</div>';
+  }
 
   function resetGambar() {
-    berkas = null;
+    fileTerpilih = null;
+    fileInput.value = "";
 
-    bersihkanPreview();
+    if (urlPreview) {
+      URL.revokeObjectURL(urlPreview);
+      urlPreview = null;
+    }
 
-    input.value = "";
-
+    preview.removeAttribute("src");
     preview.style.display = "none";
-    placeholder.style.display = "block";
+    placeholder.style.display = "flex";
 
     tombolPrediksi.disabled = true;
 
-    hasil.innerHTML =
-      '<div class="empty">Hasil prediksi akan tampil di sini.</div>';
-
-    hasilGambar.innerHTML =
-      '<div class="empty">Foto hasil prediksi akan tampil di sini.</div>';
+    resetHasilPrediksi();
   }
 
-  tombolReset.addEventListener("click", event => {
-    event.preventDefault();
-    resetGambar();
-  });
+  tombolReset.addEventListener("click", resetGambar);
 
-  // =====================================
-  // PROSES PREDIKSI
-  // =====================================
+  function tampilkanFotoHasil(containerId, gambar, namaModel) {
+    const container = $(containerId);
+
+    if (!gambar) {
+      container.innerHTML =
+        `<div class="empty">Foto hasil ${namaModel} tidak tersedia.</div>`;
+      return;
+    }
+
+    const sumber = gambar.startsWith("data:image/")
+      ? gambar
+      : `data:image/jpeg;base64,${gambar}`;
+
+    container.innerHTML = `
+            <img
+                src="${sumber}"
+                alt="Hasil prediksi model ${namaModel}"
+                class="prediction-image"
+            >
+        `;
+  }
+
+  function tampilkanKlasifikasi(containerId, data, namaModel) {
+    const container = $(containerId);
+
+    if (!data || !data.confidence) {
+      container.innerHTML =
+        `<div class="empty">Hasil model ${namaModel} tidak tersedia.</div>`;
+      return;
+    }
+
+    const prediksi = data.prediksi;
+    const info = meta(prediksi);
+    const confidenceTertinggi =
+      Number(data.confidence_tertinggi ?? data.confidence[prediksi] ?? 0);
+
+    let daftarConfidence = "";
+
+    const entries = Object.entries(data.confidence)
+      .sort((a, b) => Number(b[1]) - Number(a[1]));
+
+    for (const [namaKelas, nilaiMentah] of entries) {
+      const kelas = meta(namaKelas);
+      const nilai = Math.max(0, Math.min(100, Number(nilaiMentah) || 0));
+
+      daftarConfidence += `
+                <div class="row">
+                    <div class="lbl">
+                        <span>${kelas.icon} ${escapeHTML(kelas.label)}</span>
+                        <span>${persen(nilai)}</span>
+                    </div>
+                    <div class="bar">
+                        <span style="width:${nilai}%;background:${kelas.color}"></span>
+                    </div>
+                </div>
+            `;
+    }
+
+    const teksRingkasan = [
+      `Model: ${namaModel}`,
+      ...entries.map(([nama, nilai]) =>
+        `${meta(nama).label}: ${persen(Number(nilai))}`
+      ),
+      `Prediksi: ${info.label}`
+    ].join("\n");
+
+    container.innerHTML = `
+            <div class="top">
+                <div class="ring"
+                     style="background:conic-gradient(${info.color} ${confidenceTertinggi}%,var(--line) 0)">
+                    <b>${persen(confidenceTertinggi, 1)}</b>
+                </div>
+                <div>
+                    <span class="pill" style="background:${info.color}">
+                        Hasil prediksi
+                    </span>
+                    <h3>${info.icon} ${escapeHTML(info.label)}</h3>
+                    <p class="muted">${escapeHTML(info.note)}</p>
+                </div>
+            </div>
+
+            <div class="confidence-list">
+                ${daftarConfidence}
+            </div>
+
+            <pre>${escapeHTML(teksRingkasan)}</pre>
+
+            <button class="btn ghost sm salin-hasil">
+                ▣ Salin hasil ${namaModel}
+            </button>
+        `;
+
+    container.querySelector(".salin-hasil")
+      .addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(teksRingkasan);
+          alert(`Hasil model ${namaModel} berhasil disalin.`);
+        } catch {
+          alert("Tidak dapat menyalin hasil.");
+        }
+      });
+  }
 
   tombolPrediksi.addEventListener("click", async () => {
-    if (!berkas) {
+    if (!fileTerpilih) {
       alert("Silakan pilih gambar terlebih dahulu.");
       return;
     }
 
     tombolPrediksi.disabled = true;
+    tombolPrediksi.textContent = "Memproses...";
 
-    hasil.innerHTML =
-      '<div class="empty">Sedang memproses gambar...</div>';
+    $("hasilGambarAll").innerHTML = '<div class="empty">Sedang memproses model ALL...</div>';
+    $("hasilGambarKelompok").innerHTML = '<div class="empty">Sedang memproses model KELOMPOK...</div>';
+    $("hasilAll").innerHTML = '<div class="empty">Sedang melakukan klasifikasi...</div>';
+    $("hasilKelompok").innerHTML = '<div class="empty">Sedang melakukan klasifikasi...</div>';
 
-    hasilGambar.innerHTML =
-      '<div class="empty">Sedang memproses foto hasil prediksi...</div>';
-
-    const fd = new FormData();
-    fd.append("file", berkas);
+    const formData = new FormData();
+    formData.append("file", fileTerpilih);
 
     try {
       const response = await fetch("/api/predict", {
         method: "POST",
-        body: fd
+        body: formData
       });
 
       const data = await response.json();
 
       if (!response.ok) {
-        throw new Error(data.detail || "Gagal melakukan prediksi.");
+        throw new Error(data.detail || "Prediksi gagal dilakukan.");
       }
 
-      tampil(data);
+      if (!data.all || !data.kelompok) {
+        throw new Error("Respons API tidak berisi hasil kedua model.");
+      }
+
+      tampilkanFotoHasil("hasilGambarAll", data.all.gambar_anotasi, "ALL");
+      tampilkanFotoHasil("hasilGambarKelompok", data.kelompok.gambar_anotasi, "KELOMPOK");
+      tampilkanKlasifikasi("hasilAll", data.all, "ALL");
+      tampilkanKlasifikasi("hasilKelompok", data.kelompok, "KELOMPOK");
 
     } catch (error) {
       console.error("Kesalahan prediksi:", error);
 
-      hasil.innerHTML =
-        `<div class="empty">⚠️ ${error.message}</div>`;
+      const pesan = escapeHTML(error.message);
 
-      hasilGambar.innerHTML =
-        '<div class="empty">Foto hasil prediksi tidak tersedia.</div>';
+      $("hasilGambarAll").innerHTML = `<div class="empty">Gagal memproses: ${pesan}</div>`;
+      $("hasilGambarKelompok").innerHTML = `<div class="empty">Gagal memproses: ${pesan}</div>`;
+      $("hasilAll").innerHTML = `<div class="empty">Prediksi ALL gagal: ${pesan}</div>`;
+      $("hasilKelompok").innerHTML = `<div class="empty">Prediksi KELOMPOK gagal: ${pesan}</div>`;
 
     } finally {
-      tombolPrediksi.disabled = !berkas;
+      tombolPrediksi.disabled = false;
+      tombolPrediksi.textContent = "Prediksi";
     }
   });
 
-  // =====================================
-  // MENAMPILKAN HASIL PREDIKSI
-  // =====================================
 
-  function tampil(d) {
-    const m = meta(d.prediksi);
-    const top = Number(d.confidence?.[d.prediksi] || 0);
+  function buatConfusionMatrix(laporan) {
+    const kelas = laporan.kelas || [];
+    const matriks = laporan.matriks || [];
+
+    if (!kelas.length || !matriks.length) {
+      return '<div class="empty">Confusion matrix belum tersedia.</div>';
+    }
 
     let html = `
-      <div class="top">
-        <div class="ring"
-          style="background:conic-gradient(${m.color} ${top}%,var(--line) 0)">
-          <b>${top.toFixed(1)}%</b>
-        </div>
+            <div class="scroll">
+                <table class="cm">
+                    <thead>
+                        <tr>
+                            <th>Aktual / Prediksi</th>
+                            ${kelas.map(n => `<th>${escapeHTML(meta(n).label)}</th>`).join("")}
+                        </tr>
+                    </thead>
+                    <tbody>
+        `;
 
-        <div>
-          <span class="pill" style="background:${m.color}">
-            ${m.level}
-          </span>
+    matriks.forEach((baris, i) => {
+      const total = baris.reduce((sum, value) => sum + Number(value), 0) || 1;
 
-          <h3>${m.icon} ${m.label}</h3>
+      html += `<tr><th>${escapeHTML(meta(kelas[i]).label)}</th>`;
 
-          <p class="muted" style="font-size:14px">
-            ${m.note}
-          </p>
-        </div>
-      </div>
-    `;
+      baris.forEach((nilai, j) => {
+        const intensitas = Math.min(0.9, 0.15 + (Number(nilai) / total) * 0.75);
+        const warna = i === j
+          ? `rgba(22, 163, 74, ${intensitas})`
+          : `rgba(220, 38, 38, ${intensitas})`;
 
-    let teks = "";
+        html += `<td style="background:${warna}">${nilai}</td>`;
+      });
 
-    // Menampilkan confidence setiap kelas
-    for (const [k, v] of Object.entries(d.confidence || {})) {
-      const mk = meta(k);
-      const nilai = Number(v);
+      html += "</tr>";
+    });
+
+    html += "</tbody></table></div>";
+    return html;
+  }
+
+  function buatLaporanPerKelas(laporan) {
+    const kelas = laporan.kelas || [];
+    const perKelas = laporan.per_kelas || {};
+
+    if (!kelas.length) {
+      return '<div class="empty">Laporan per kelas belum tersedia.</div>';
+    }
+
+    let html = `
+            <div class="scroll">
+                <table class="rep">
+                    <thead>
+                        <tr>
+                            <th>Kelas</th>
+                            <th>Precision</th>
+                            <th>Recall</th>
+                            <th>F1-score</th>
+                            <th>Jumlah</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+        `;
+
+    kelas.forEach(nama => {
+      const item = perKelas[nama] || {};
 
       html += `
-        <div class="row">
-          <div class="lbl">
-            <span>${mk.icon} ${mk.label}</span>
-            <span>${nilai.toFixed(2)}%</span>
-          </div>
+                <tr>
+                    <td>${meta(nama).icon} ${escapeHTML(meta(nama).label)}</td>
+                    <td>${persen(Number(item.precision || 0) * 100)}</td>
+                    <td>${persen(Number(item.recall || 0) * 100)}</td>
+                    <td>${persen(Number(item["f1-score"] || 0) * 100)}</td>
+                    <td>${Number(item.support || 0)}</td>
+                </tr>
+            `;
+    });
 
-          <div class="bar">
-            <span style="width:${nilai}%;background:${mk.color}"></span>
-          </div>
-        </div>
-      `;
+    html += "</tbody></table></div>";
+    return html;
+  }
 
-      teks += `${mk.label}: ${nilai.toFixed(2)}%\n`;
-    }
+  function bukaConfusionMatrix(judul, url) {
+    const modal = $("modal");
+    const gambar = $("cmImg");
+    const pesanError = $("cmErr");
 
-    teks += `Prediksi: ${m.label}`;
+    $("cmTitle").textContent = judul;
+    pesanError.hidden = true;
+    gambar.style.display = "block";
+    gambar.src = url;
 
-    // Hasil klasifikasi hanya ditampilkan di bagian bawah
-    html += `
-      <pre>${teks}</pre>
+    gambar.onerror = () => {
+      gambar.style.display = "none";
+      pesanError.hidden = false;
+    };
 
-      <div class="actions">
-        <button class="btn ghost sm" id="salin">
-          📋 Salin teks
-        </button>
-      </div>
-    `;
-
-    hasil.innerHTML = html;
-
-    // =====================================
-    // FOTO HASIL ANOTASI
-    // Ditampilkan di kotak sebelah kanan
-    // =====================================
-
-    const gambar = d.gambar_anotasi;
-
-    let sumberGambar = null;
-
-    if (typeof gambar === "string" && gambar.trim() !== "") {
-      sumberGambar = gambar.startsWith("data:image/")
-        ? gambar
-        : `data:image/jpeg;base64,${gambar}`;
-    }
-
-    if (sumberGambar) {
-      hasilGambar.innerHTML = `
-        <img
-          id="gambarAnotasi"
-          alt="Foto hasil prediksi"
-        />
-
-        <p class="muted" style="font-size:13px;margin-top:10px">
-          Jumlah wajah terdeteksi: ${d.jumlah_wajah ?? "Tidak diketahui"}
-        </p>
-      `;
-
-      const gambarAnotasi = $("gambarAnotasi");
-
-      gambarAnotasi.onerror = () => {
-        hasilGambar.innerHTML = `
-          <div class="empty">
-            Gambar anotasi gagal ditampilkan.
-          </div>
-        `;
-      };
-
-      gambarAnotasi.src = sumberGambar;
-
+    if (typeof modal.showModal === "function") {
+      modal.showModal();
     } else {
-      hasilGambar.innerHTML = `
-        <div class="empty">
-          Gambar anotasi tidak diterima dari backend.
-        </div>
-      `;
+      window.open(url, "_blank");
+    }
+  }
+
+  function renderEvaluasiModel(namaModel, laporan) {
+    if (!laporan || laporan.tersedia === false || !laporan.kelas) {
+      return `
+                <div class="card evaluation-model">
+                    <h3>Evaluasi Model ${namaModel}</h3>
+                    <div class="empty">
+                        ${escapeHTML(laporan?.pesan || "Laporan evaluasi tidak tersedia.")}
+                    </div>
+                </div>
+            `;
     }
 
-    // =====================================
-    // TOMBOL SALIN TEKS
-    // =====================================
+    const akurasi = Number(laporan.akurasi || 0) * 100;
+    const macroF1 = Number(laporan.macro_f1 || 0) * 100;
+    const jumlahTest = Number(laporan.jumlah_test || 0);
 
-    $("salin").addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(teks);
-        $("salin").textContent = "Teks Tersalin";
+    const cmUrl = `/api/confusion-matrix/${namaModel.toLowerCase()}`;
+    const cmNormUrl = `${cmUrl}?normalized=true`;
 
-      } catch (error) {
-        console.error("Gagal menyalin teks:", error);
+    return `
+            <div class="card evaluation-model">
+                <h3>Evaluasi Model ${namaModel}</h3>
+
+                <div class="stats">
+                    <div class="stat">
+                        <b>${persen(akurasi)}</b>
+                        <span>Akurasi</span>
+                    </div>
+                    <div class="stat">
+                        <b>${persen(macroF1)}</b>
+                        <span>Macro F1-score</span>
+                    </div>
+                    <div class="stat">
+                        <b>${jumlahTest}</b>
+                        <span>Gambar data test</span>
+                    </div>
+                </div>
+
+                <div class="evaluation-grid">
+                    <div class="card">
+                        <h4>Confusion Matrix</h4>
+                        ${buatConfusionMatrix(laporan)}
+                        <button class="btn ghost sm"
+                            data-cm-title="Confusion Matrix ${namaModel}"
+                            data-cm-url="${cmUrl}">
+                            Buka gambar
+                        </button>
+                    </div>
+
+                    <div class="card">
+                        <h4>Confusion Matrix Normalized</h4>
+                        <img class="evaluation-matrix-image"
+                            src="${cmNormUrl}"
+                            alt="Confusion Matrix Normalized ${namaModel}"
+                            onerror="this.style.display='none'">
+                        <button class="btn ghost sm"
+                            data-cm-title="Confusion Matrix Normalized ${namaModel}"
+                            data-cm-url="${cmNormUrl}">
+                            Buka gambar
+                        </button>
+                    </div>
+                </div>
+
+                <div class="card report-card">
+                    <h4>Laporan per kelas — ${namaModel}</h4>
+                    ${buatLaporanPerKelas(laporan)}
+                </div>
+
+                <img
+                    src="${cmUrl}"
+                    alt="Confusion Matrix ${namaModel}"
+                    class="evaluation-matrix-image"
+                    onerror="this.style.display='none'"
+                >
+            </div>
+        `;
+  }
+
+  async function muatEvaluasi() {
+    const box = $("evalBox");
+
+    try {
+      const response = await fetch("/api/metrics", {
+        cache: "no-store"
+      });
+
+      if (!response.ok) {
+        throw new Error("Gagal mengambil data evaluasi.");
       }
-    });
-  }
-}
 
-// =====================================
-// EVALUASI MODEL
-// =====================================
+      const data = await response.json();
 
-fetch("/api/metrics")
-  .then(response => {
-    if (!response.ok) {
-      throw new Error("Evaluasi belum tersedia.");
+      if (data.all?.akurasi !== undefined) {
+        $("statAll").textContent =
+          persen(Number(data.all.akurasi) * 100, 2);
+      }
+
+      if (data.kelompok?.akurasi !== undefined) {
+        $("statKelompok").textContent =
+          persen(Number(data.kelompok.akurasi) * 100, 2);
+      }
+
+      box.innerHTML = `
+                <div class="evaluation-results">
+                    ${renderEvaluasiModel("ALL", data.all)}
+                    ${renderEvaluasiModel("KELOMPOK", data.kelompok)}
+                </div>
+            `;
+
+      box.querySelectorAll("[data-cm-url]").forEach(button => {
+        button.addEventListener("click", () => {
+          bukaConfusionMatrix(
+            button.dataset.cmTitle,
+            button.dataset.cmUrl
+          );
+        });
+      });
+
+    } catch (error) {
+      console.error("Gagal memuat evaluasi:", error);
+      box.innerHTML = `
+                <div class="empty">
+                    Evaluasi gagal dimuat: ${escapeHTML(error.message)}
+                </div>
+            `;
     }
-
-    return response.json();
-  })
-  .then(m => {
-    $("hAcc").textContent =
-      (m.akurasi * 100).toFixed(1) + "%";
-
-    const k = m.kelas;
-
-    // Confusion Matrix
-    let cm =
-      '<table class="cm"><tr><th>Aktual / Prediksi</th>' +
-      k.map(x => `<th>${meta(x).label}</th>`).join("") +
-      "</tr>";
-
-    m.matriks.forEach((row, i) => {
-      const total = row.reduce((a, b) => a + b, 0) || 1;
-
-      cm += `<tr><th>${meta(k[i]).label}</th>`;
-
-      cm += row.map((v, j) =>
-        `<td style="background:rgba(${i === j ? "22,163,74" : "220,38,38"},${((v / total) * 0.85).toFixed(2)})">${v}</td>`
-      ).join("");
-
-      cm += "</tr>";
-    });
-
-    cm += "</table>";
-
-    // Classification Report
-    let rep =
-      '<table class="rep"><tr><th>Kelas</th><th>Precision</th><th>Recall</th><th>F1-score</th><th>Jumlah</th></tr>';
-
-    k.forEach(n => {
-      const r = m.per_kelas[n];
-
-      rep += `
-        <tr>
-          <td>${meta(n).icon} ${meta(n).label}</td>
-          <td>${(r.precision * 100).toFixed(1)}%</td>
-          <td>${(r.recall * 100).toFixed(1)}%</td>
-          <td>${(r["f1-score"] * 100).toFixed(1)}%</td>
-          <td>${r.support}</td>
-        </tr>
-      `;
-    });
-
-    rep += "</table>";
-
-    $("evalBox").innerHTML = `
-      <div class="stats">
-        <div class="card stat">
-          <b>${(m.akurasi * 100).toFixed(2)}%</b>
-          <span>Akurasi</span>
-        </div>
-
-        <div class="card stat">
-          <b>${(m.macro_f1 * 100).toFixed(2)}%</b>
-          <span>Macro F1-score</span>
-        </div>
-
-        <div class="card stat">
-          <b>${m.jumlah_test}</b>
-          <span>Gambar data test</span>
-        </div>
-      </div>
-
-      <div class="grid2">
-        <div class="card">
-          <h3>Confusion Matrix</h3>
-          <div class="scroll">${cm}</div>
-
-          <div class="actions">
-            <button class="btn ghost sm" id="bukaCm">
-              🖼️ Buka sebagai gambar
-            </button>
-          </div>
-        </div>
-
-        <div class="card">
-          <h3>Laporan per kelas</h3>
-          <div class="scroll">${rep}</div>
-        </div>
-      </div>
-    `;
-
-    $("bukaCm").addEventListener("click", bukaModal);
-  })
-  .catch(error => {
-    console.error(error);
-
-    $("evalBox").innerHTML =
-      '<div class="card empty">Evaluasi belum tersedia. Salin <b>laporan.json</b> ke folder <b>model/</b>.</div>';
-  });
-
-// =====================================
-// CONFUSION MATRIX MODAL
-// =====================================
-
-const modal = $("modal");
-
-function bukaModal() {
-  const img = $("cmImg");
-
-  $("cmErr").hidden = true;
-  img.hidden = false;
-
-  if (!img.getAttribute("src")) {
-    img.src = "/api/confusion-matrix";
   }
 
-  modal.showModal();
-}
-
-$("cmImg").onerror = () => {
-  $("cmImg").hidden = true;
-  $("cmErr").hidden = false;
-  $("cmImg").removeAttribute("src");
-};
-
-$("tutup").addEventListener("click", () => modal.close());
-
-modal.addEventListener("click", event => {
-  if (event.target === modal) {
-    modal.close();
-  }
-});
-
-// =====================================
-// NAVIGASI
-// =====================================
-
-document.querySelectorAll("[data-scroll]").forEach(a => {
-  a.addEventListener("click", event => {
-    event.preventDefault();
-
-    document.querySelector(a.dataset.scroll)
-      ?.scrollIntoView({ behavior: "smooth" });
+  $("tutup").addEventListener("click", () => {
+    $("modal").close();
   });
-});
+
+  $("modal").addEventListener("click", (event) => {
+    if (event.target === $("modal")) {
+      $("modal").close();
+    }
+  });
+
+  resetGambar();
+  muatEvaluasi();
+
+})();

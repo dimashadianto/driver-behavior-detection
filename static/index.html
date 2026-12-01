@@ -1,168 +1,122 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="id">
+
 <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>DriverWatch — Deteksi Ekspresi Pengendara</title>
-
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link
-        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
-        rel="stylesheet"
-    />
-
-    <link rel="stylesheet" href="/static/css/style.css" />
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>DriverWatch - Klasifikasi Pengendara</title>
+    <link rel="stylesheet" href="/static/css/style.css?v=6">
 </head>
 
 <body>
     <div id="navbar"></div>
 
-    <header class="hero">
-        <div class="wrap">
-            <span class="badge">YOLOv8 Image Classification</span>
+    <main>
+        <section class="hero" id="beranda">
+            <div class="wrap">
+                <span class="eyebrow">YOLOv8 Image Classification</span>
+                <h1>Kenali kondisi pengendara
+                    <span>secara otomatis</span>
+                </h1>
+                <p>Unggah foto pengendara di dalam mobil. Sistem mengklasifikasikannya ke 4 kondisi lengkap dengan nilai
+                    confidence setiap kelas.</p>
 
-            <h1>
-                Kenali kondisi pengendara
-                <span class="grad">secara otomatis</span>
-            </h1>
+                <div class="hero-actions">
+                    <a href="#deteksi" class="btn" data-scroll="#deteksi">Coba sekarang</a>
+                    <a href="#evaluasi" class="btn ghost" data-scroll="#evaluasi">Lihat evaluasi model</a>
+                </div>
 
-            <p class="lead">
-                Unggah foto pengendara di dalam mobil. Sistem mengklasifikasikannya
-                ke 4 kondisi lengkap dengan nilai confidence setiap kelas.
-            </p>
-
-            <div class="cta">
-                <a class="btn" href="#deteksi" data-scroll="#deteksi">
-                    Coba sekarang
-                </a>
-
-                <a class="btn ghost" href="#evaluasi" data-scroll="#evaluasi">
-                    Lihat evaluasi model
-                </a>
+                <div class="hero-stats">
+                    <div class="hero-stat"><strong>4</strong><span>Kelas</span></div>
+                    <div class="hero-stat"><strong id="statAll">--</strong><span>Akurasi data test ALL</span></div>
+                    <div class="hero-stat"><strong id="statKelompok">--</strong><span>Akurasi data test KELOMPOK</span>
+                    </div>
+                    <div class="hero-stat"><strong>YOLOv8</strong><span>Model</span></div>
+                </div>
             </div>
+        </section>
 
-            <div class="chips">
-                <div><b>4</b><span>Kelas</span></div>
-                <div><b id="hAcc">–</b><span>Akurasi data test</span></div>
-                <div><b>YOLOv8</b><span>Model</span></div>
-            </div>
-        </div>
-    </header>
-
-    <section id="deteksi">
-        <div class="wrap">
-            <div class="title">
+        <section id="deteksi">
+            <div class="wrap">
                 <h2>Deteksi Gambar</h2>
-                <p>
-                    Format apa pun diterima: JPG, PNG, WEBP, BMP, HEIC, dan lainnya.
-                </p>
-            </div>
+                <p class="section-desc">Format gambar: JPG, PNG, WEBP, BMP, HEIC, dan lainnya.</p>
 
-            <!-- BAGIAN FOTO -->
-            <div class="grid2 detection-images">
-
-                <!-- FOTO UPLOAD -->
-                <div class="card image-card">
-                    <h3>1. Unggah gambar</h3>
-
-                    <div
-                        class="drop"
-                        id="drop"
-                        role="button"
-                        tabindex="0"
-                        aria-label="Pilih gambar pengendara"
-                    >
-                        <div id="ph">
-                            <div class="ico">📷</div>
-                            <p><b>Klik</b> atau seret gambar ke sini</p>
-                            <small>Maksimal 15 MB</small>
+                <div class="grid3 detection-images">
+                    <div class="card image-card">
+                        <h3>1. Unggah gambar</h3>
+                        <div class="drop" id="drop" role="button" tabindex="0">
+                            <input type="file" id="file" accept="image/*" hidden>
+                            <div id="ph">
+                                <div class="upload-icon">▧</div>
+                                <strong>Klik atau seret gambar ke sini</strong>
+                                <small>Maksimal 15 MB</small>
+                            </div>
+                            <img id="preview" alt="Pratinjau gambar" style="display:none">
                         </div>
-
-                        <img
-                            id="preview"
-                            alt="Pratinjau gambar pengendara"
-                            style="display:none;"
-                        />
+                        <div class="actions">
+                            <button class="btn" id="go" disabled>Prediksi</button>
+                            <button class="btn ghost" id="reset">Reset</button>
+                        </div>
                     </div>
 
-                    <input
-                        type="file"
-                        id="file"
-                        accept="image/*"
-                        style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;"
-                    />
+                    <div class="card image-card">
+                        <h3>2. Foto hasil prediksi ALL</h3>
+                        <div class="result-image-area" id="hasilGambarAll">
+                            <div class="empty">Foto hasil prediksi ALL akan tampil di sini.</div>
+                        </div>
+                    </div>
 
-                    <div class="actions">
-                        <button class="btn" id="go" disabled>
-                            Prediksi
-                        </button>
-
-                        <button class="btn ghost" id="reset">
-                            Reset
-                        </button>
+                    <div class="card image-card">
+                        <h3>3. Foto hasil prediksi KELOMPOK</h3>
+                        <div class="result-image-area" id="hasilGambarKelompok">
+                            <div class="empty">Foto hasil prediksi KELOMPOK akan tampil di sini.</div>
+                        </div>
                     </div>
                 </div>
 
-                <!-- FOTO HASIL ANOTASI -->
-                <div class="card image-card">
-                    <h3>2. Foto hasil prediksi</h3>
-
-                    <div id="hasilGambar" class="result-image-area">
-                        <div class="empty">
-                            Foto hasil prediksi akan tampil di sini.
+                <div class="comparison-results">
+                    <div class="card prediction-card">
+                        <h3>Hasil Klasifikasi Model ALL</h3>
+                        <div id="hasilAll">
+                            <div class="empty">Hasil klasifikasi ALL akan tampil di sini.</div>
+                        </div>
+                    </div>
+                    <div class="card prediction-card">
+                        <h3>Hasil Klasifikasi Model KELOMPOK</h3>
+                        <div id="hasilKelompok">
+                            <div class="empty">Hasil klasifikasi KELOMPOK akan tampil di sini.</div>
                         </div>
                     </div>
                 </div>
             </div>
+        </section>
 
-            <!-- HASIL KLASIFIKASI DI TENGAH -->
-            <div class="card prediction-card">
-                <h3>Hasil Klasifikasi</h3>
-
-                <div id="hasil">
-                    <div class="empty">
-                        Hasil prediksi akan tampil di sini.
-                    </div>
-                </div>
-            </div>
-        </div>
-    </section>
-
-    <!-- EVALUASI MODEL -->
-    <section id="evaluasi">
-        <div class="wrap">
-            <div class="title">
+        <section id="evaluasi">
+            <div class="wrap">
                 <h2>Evaluasi Model</h2>
-                <p>
-                    Dihitung pada data test yang tidak dipakai saat pelatihan.
-                </p>
+                <p class="section-desc">Dihitung pada data test yang tidak dipakai saat pelatihan.</p>
+                <div id="evalBox">
+                    <div class="empty">Memuat evaluasi model...</div>
+                </div>
             </div>
-
-            <div id="evalBox">
-                <div class="card empty">Memuat evaluasi...</div>
-            </div>
-        </div>
-    </section>
-
-    <!-- MODAL CONFUSION MATRIX -->
-    <dialog id="modal">
-        <div class="modal-body">
-            <div class="modal-head">
-                <h3>Confusion Matrix (Data Test)</h3>
-                <button class="x" id="tutup" aria-label="Tutup">✕</button>
-            </div>
-
-            <img id="cmImg" alt="Confusion matrix" />
-
-            <p id="cmErr" class="muted" hidden>
-                Gambar confusion_matrix.png belum ada di folder model/.
-            </p>
-        </div>
-    </dialog>
+        </section>
+    </main>
 
     <div id="footer"></div>
 
+    <dialog id="modal">
+        <div class="modal-body">
+            <div class="modal-header">
+                <h3 id="cmTitle">Confusion Matrix</h3>
+                <button class="btn ghost sm" id="tutup">Tutup</button>
+            </div>
+            <img id="cmImg" alt="Confusion Matrix">
+            <p id="cmErr" hidden>Gambar confusion matrix tidak dapat ditampilkan.</p>
+        </div>
+    </dialog>
+
     <script src="/static/js/layout.js"></script>
-    <script src="/static/js/home.js"></script>
+    <script src="/static/js/home.js?v=6"></script>
 </body>
+
 </html>

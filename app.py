@@ -6,8 +6,8 @@ import threading
 import webbrowser
 from pathlib import Path
 
-import numpy as np
 import mediapipe as mp
+import numpy as np
 import uvicorn
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
@@ -25,37 +25,120 @@ except ImportError:
     pass
 
 
-# ==================================================
-# KONFIGURASI
-# ==================================================
-
-HOST, PORT = "127.0.0.1", 8000
+HOST = "127.0.0.1"
+PORT = 8000
 
 BASE_DIR = Path(__file__).resolve().parent
-
-MODEL_PATH = BASE_DIR / "model" / "best.pt"
-FACE_MODEL_PATH = BASE_DIR / "model" / "blaze_face_short_range.tflite"
-
-REPORT_PATH = BASE_DIR / "model" / "laporan.json"
-CONFUSION_MATRIX_PATH = BASE_DIR / "model" / "confusion_matrix.png"
-
 STATIC_DIR = BASE_DIR / "static"
-
+print("STATIC DIR:", STATIC_DIR.resolve())
+print("CSS PATH:", (STATIC_DIR / "css" / "style.css").resolve())
+print("CSS EXISTS:", (STATIC_DIR / "css" / "style.css").exists())
 MAX_FILE_SIZE = 15 * 1024 * 1024
 MIN_FACE_CONFIDENCE = 0.35
 
-logging.basicConfig(level=logging.INFO)
+
+MODEL_ALL_PATH = (
+    BASE_DIR / "model" / "hasil_all" / "best.pt"
+)
+
+REPORT_ALL_PATH = (
+    BASE_DIR / "model" / "hasil_all" / "laporan.json"
+)
+
+CONFUSION_MATRIX_ALL_PATH = (
+    BASE_DIR / "model" / "hasil_all" / "confusion_matrix.png"
+)
+
+CONFUSION_MATRIX_NORMALIZED_ALL_PATH = (
+    BASE_DIR / "model" / "hasil_all" / "confusion_matrix_normalized.png"
+)
+
+
+MODEL_KELOMPOK_PATH = (
+    BASE_DIR / "model" / "hasil_kelompok" / "best.pt"
+)
+
+REPORT_KELOMPOK_PATH = (
+    BASE_DIR / "model" / "hasil_kelompok" / "laporan.json"
+)
+
+CONFUSION_MATRIX_KELOMPOK_PATH = (
+    BASE_DIR / "model" / "hasil_kelompok" / "confusion_matrix.png"
+)
+
+CONFUSION_MATRIX_NORMALIZED_KELOMPOK_PATH = (
+    BASE_DIR / "model" / "hasil_kelompok" / "confusion_matrix_normalized.png"
+)
+
+
+FACE_MODEL_PATH = (
+    BASE_DIR / "model" / "blaze_face_short_range.tflite"
+)
+
+
+MODEL_PATHS = {
+    "all": MODEL_ALL_PATH,
+    "kelompok": MODEL_KELOMPOK_PATH
+}
+
+REPORT_PATHS = {
+    "all": REPORT_ALL_PATH,
+    "kelompok": REPORT_KELOMPOK_PATH
+}
+
+CONFUSION_MATRIX_PATHS = {
+    "all": CONFUSION_MATRIX_ALL_PATH,
+    "kelompok": CONFUSION_MATRIX_KELOMPOK_PATH
+}
+
+CONFUSION_MATRIX_NORMALIZED_PATHS = {
+    "all": CONFUSION_MATRIX_NORMALIZED_ALL_PATH,
+    "kelompok": CONFUSION_MATRIX_NORMALIZED_KELOMPOK_PATH
+}
+
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(levelname)s - %(message)s"
+)
+
 logger = logging.getLogger(__name__)
 
+models = {}
+model_locks = {
+    nama: threading.Lock()
+    for nama in MODEL_PATHS
+}
 
-# ==================================================
-# INISIALISASI FASTAPI
-# ==================================================
+for nama, path_model in MODEL_PATHS.items():
+
+    if not path_model.exists():
+        raise FileNotFoundError(
+            f"Model YOLO {nama.upper()} tidak ditemukan: {path_model}"
+        )
+
+    try:
+        models[nama] = YOLO(str(path_model))
+
+        logger.info(
+            "Model %s berhasil dimuat: %s",
+            nama.upper(),
+            path_model
+        )
+
+    except Exception as e:
+        raise RuntimeError(
+            f"Gagal memuat model {nama.upper()}: {e}"
+        ) from e
+
 
 app = FastAPI(
     title="DriverWatch API",
-    description="API klasifikasi perilaku pengemudi",
-    version="1.0.0"
+    description=(
+        "Perbandingan klasifikasi perilaku pengemudi "
+        "menggunakan model YOLO ALL dan KELOMPOK"
+    ),
+    version="2.0.0"
 )
 
 app.add_middleware(
@@ -66,24 +149,6 @@ app.add_middleware(
     allow_headers=["*"]
 )
 
-
-# ==================================================
-# MEMUAT MODEL YOLO
-# ==================================================
-
-if not MODEL_PATH.exists():
-    raise FileNotFoundError(
-        f"Model YOLO tidak ditemukan: {MODEL_PATH}"
-    )
-
-model = YOLO(str(MODEL_PATH))
-
-logger.info("Model YOLO berhasil dimuat: %s", MODEL_PATH)
-
-
-# ==================================================
-# INISIALISASI MEDIAPIPE FACE DETECTOR
-# ==================================================
 
 if not FACE_MODEL_PATH.exists():
     raise FileNotFoundError(
@@ -98,8 +163,10 @@ face_options = mp.tasks.vision.FaceDetectorOptions(
     min_detection_confidence=MIN_FACE_CONFIDENCE
 )
 
-face_detector = mp.tasks.vision.FaceDetector.create_from_options(
-    face_options
+face_detector = (
+    mp.tasks.vision.FaceDetector.create_from_options(
+        face_options
+    )
 )
 
 face_detector_lock = threading.Lock()
@@ -107,19 +174,10 @@ face_detector_lock = threading.Lock()
 logger.info("MediaPipe Face Detector berhasil dimuat.")
 
 
-# ==================================================
-# FUNGSI DETEKSI SATU WAJAH
-# ==================================================
-
 def deteksi_wajah(image):
     """
-    Mendeteksi wajah menggunakan MediaPipe Face Detector.
-
-    Hanya mengambil satu wajah dengan area terbesar.
-    Mengembalikan koordinat:
-    (x, y, width, height).
-
-    Jika tidak ditemukan, mengembalikan None.
+    Mendeteksi wajah terbesar.
+    Mengembalikan koordinat (x, y, width, height).
     """
 
     try:
@@ -136,12 +194,11 @@ def deteksi_wajah(image):
             result = face_detector.detect(mp_image)
 
         if not result.detections:
-            logger.info("Tidak ada wajah yang terdeteksi.")
             return None
 
-        kandidat_wajah = []
-
         tinggi, lebar = image_array.shape[:2]
+
+        kandidat = []
 
         for detection in result.detections:
 
@@ -157,91 +214,106 @@ def deteksi_wajah(image):
 
             bbox = detection.bounding_box
 
-            x = int(bbox.origin_x)
-            y = int(bbox.origin_y)
-            w = int(bbox.width)
-            h = int(bbox.height)
+            x1 = max(0, int(bbox.origin_x))
+            y1 = max(0, int(bbox.origin_y))
 
-            # Membatasi koordinat agar tidak keluar gambar
-            x1 = max(0, x)
-            y1 = max(0, y)
-            x2 = min(lebar, x + w)
-            y2 = min(tinggi, y + h)
+            x2 = min(
+                lebar,
+                int(bbox.origin_x + bbox.width)
+            )
 
-            w_baru = x2 - x1
-            h_baru = y2 - y1
+            y2 = min(
+                tinggi,
+                int(bbox.origin_y + bbox.height)
+            )
 
-            if w_baru <= 0 or h_baru <= 0:
-                continue
+            if x2 > x1 and y2 > y1:
+                kandidat.append(
+                    (x1, y1, x2 - x1, y2 - y1)
+                )
 
-            luas = w_baru * h_baru
-
-            kandidat_wajah.append({
-                "box": (
-                    x1,
-                    y1,
-                    w_baru,
-                    h_baru
-                ),
-                "confidence": confidence,
-                "area": luas
-            })
-
-        if not kandidat_wajah:
-            logger.info("Tidak ada wajah valid yang ditemukan.")
+        if not kandidat:
             return None
 
-        # Memilih satu wajah dengan area terbesar
-        wajah_terpilih = max(
-            kandidat_wajah,
-            key=lambda item: item["area"]
+        return max(
+            kandidat,
+            key=lambda box: box[2] * box[3]
         )
 
-        logger.info(
-            "Satu wajah terpilih dengan confidence %.2f%%",
-            wajah_terpilih["confidence"] * 100
-        )
-
-        return wajah_terpilih["box"]
-
-    except Exception as e:
-        logger.exception("Gagal mendeteksi wajah: %s", e)
+    except Exception:
+        logger.exception("Gagal mendeteksi wajah")
         return None
 
 
-# ==================================================
-# FORMAT LABEL PREDIKSI
-# ==================================================
-
-def format_label(prediksi):
-
-    label = str(prediksi).strip().replace("_", " ")
-
-    return label.upper()
-
-
-# ==================================================
-# MEMBUAT GAMBAR ANOTASI
-# ==================================================
-
-def buat_gambar_anotasi(image, prediksi, confidence):
+def jalankan_klasifikasi(nama_model, image):
     """
-    Menggambar satu bounding box pada wajah pengemudi.
+    Menjalankan klasifikasi menggunakan model yang dipilih.
+    Menghasilkan prediksi dan confidence seluruh kelas.
+    """
 
-    Label prediksi ditempatkan di pojok kiri atas
-    bounding box.
+    model = models[nama_model]
 
-    Tidak menggambar kotak jika wajah tidak ditemukan.
+    with model_locks[nama_model]:
+        hasil = model(
+            image,
+            verbose=False
+        )[0]
+
+    if hasil.probs is None:
+        raise RuntimeError(
+            f"Model {nama_model.upper()} "
+            "tidak menghasilkan probabilitas klasifikasi."
+        )
+
+    probabilities = hasil.probs.data.tolist()
+
+    confidence = {
+        str(model.names[i]): round(
+            float(score) * 100,
+            2
+        )
+        for i, score in enumerate(probabilities)
+    }
+
+    confidence = dict(
+        sorted(
+            confidence.items(),
+            key=lambda item: item[1],
+            reverse=True
+        )
+    )
+
+    if not confidence:
+        raise RuntimeError(
+            f"Model {nama_model.upper()} tidak memiliki kelas."
+        )
+
+    prediksi = max(
+        confidence,
+        key=confidence.get
+    )
+
+    return {
+        "prediksi": prediksi,
+        "confidence": confidence,
+        "confidence_tertinggi": confidence[prediksi]
+    }
+
+
+def buat_gambar_anotasi(image, prediksi, wajah):
+    """
+    Membuat gambar anotasi untuk satu model saja.
+
+    Foto ALL hanya menampilkan label ALL.
+    Foto KELOMPOK hanya menampilkan label KELOMPOK.
     """
 
     hasil_image = image.copy().convert("RGB")
+
     draw = ImageDraw.Draw(hasil_image)
 
     lebar, tinggi = hasil_image.size
 
-    wajah = deteksi_wajah(hasil_image)
-
-    # Ukuran garis menyesuaikan resolusi gambar
     ketebalan = max(
         2,
         int(min(lebar, tinggi) * 0.006)
@@ -249,7 +321,7 @@ def buat_gambar_anotasi(image, prediksi, confidence):
 
     ukuran_font = max(
         14,
-        int(min(lebar, tinggi) * 0.035)
+        int(min(lebar, tinggi) * 0.03)
     )
 
     try:
@@ -257,79 +329,71 @@ def buat_gambar_anotasi(image, prediksi, confidence):
             "arial.ttf",
             ukuran_font
         )
+
     except OSError:
         font = ImageFont.load_default()
+
+    jumlah_wajah = 1 if wajah is not None else 0
 
     if wajah is not None:
 
         x, y, w, h = wajah
-
-        x1 = x
-        y1 = y
-        x2 = x + w
-        y2 = y + h
-
-        # Bounding box wajah berwarna merah
         draw.rectangle(
-            [x1, y1, x2, y2],
+            [x, y, x + w, y + h],
             outline=(255, 0, 0),
             width=ketebalan
         )
 
-        # Label hasil prediksi
-        label = format_label(prediksi)
+        label = prediksi.replace(
+            "_",
+            " "
+        ).upper()
 
-        bbox_teks = draw.textbbox(
+        bbox = draw.textbbox(
             (0, 0),
             label,
             font=font
         )
 
-        teks_width = bbox_teks[2] - bbox_teks[0]
-        teks_height = bbox_teks[3] - bbox_teks[1]
+        pad = max(
+            4,
+            int(ukuran_font * 0.2)
+        )
 
-        padding = max(4, int(ukuran_font * 0.25))
+        label_w = (
+            bbox[2] - bbox[0] + pad * 2
+        )
 
-        label_width = teks_width + padding * 2
-        label_height = teks_height + padding * 2
+        label_h = (
+            bbox[3] - bbox[1] + pad * 2
+        )
 
-        # Label diletakkan di atas sisi kiri bounding box.
-        # Jika terlalu dekat dengan tepi atas, letakkan di dalam kotak.
-        label_y = y1 - label_height
-
-        if label_y < 0:
-            label_y = y1
-
-        label_x = x1
-
-        # Mencegah label keluar dari gambar
         label_x = min(
-            label_x,
-            max(0, lebar - label_width)
+            x,
+            max(0, lebar - label_w)
+        )
+
+        label_y = max(
+            0,
+            y - label_h
         )
 
         draw.rectangle(
             [
                 label_x,
                 label_y,
-                label_x + label_width,
-                label_y + label_height
+                min(lebar, label_x + label_w),
+                min(tinggi, label_y + label_h)
             ],
             fill=(255, 0, 0)
         )
 
         draw.text(
-            (
-                label_x + padding,
-                label_y + padding
-            ),
+            (label_x + pad, label_y + pad),
             label,
             fill=(255, 255, 255),
             font=font
         )
-
-    # Jika wajah tidak ditemukan, foto tetap dikembalikan
-    # tanpa bounding box palsu.
 
     buffer = io.BytesIO()
 
@@ -342,37 +406,64 @@ def buat_gambar_anotasi(image, prediksi, confidence):
     gambar_base64 = base64.b64encode(
         buffer.getvalue()
     ).decode("utf-8")
-
-    jumlah_wajah = 1 if wajah is not None else 0
-
     return gambar_base64, jumlah_wajah
 
 
-# ==================================================
-# MEMBACA LAPORAN MODEL
-# ==================================================
+def prediksi_satu_model(nama_model, image, wajah):
+    """
+    Menjalankan satu model dan membuat foto anotasi
+    khusus untuk model tersebut.
+    """
 
-def baca_laporan():
+    hasil = jalankan_klasifikasi(
+        nama_model,
+        image
+    )
 
-    if not REPORT_PATH.exists():
+    gambar_anotasi, jumlah_wajah = (
+        buat_gambar_anotasi(
+            image,
+            hasil["prediksi"],
+            wajah
+        )
+    )
+
+    return {
+        "prediksi": hasil["prediksi"],
+        "confidence": hasil["confidence"],
+        "confidence_tertinggi": hasil["confidence_tertinggi"],
+        "gambar_anotasi": gambar_anotasi,
+        "jumlah_wajah": jumlah_wajah
+    }
+
+
+def baca_laporan(nama_model):
+    """
+    Membaca laporan.json berdasarkan nama model.
+    """
+
+    path = REPORT_PATHS[nama_model]
+
+    if not path.exists():
         return {
             "tersedia": False,
-            "pesan": "File laporan.json belum tersedia."
+            "pesan": (
+                f"File laporan {nama_model.upper()} "
+                "belum tersedia."
+            )
         }
 
     try:
-        with open(
-            REPORT_PATH,
+        with path.open(
             "r",
             encoding="utf-8"
         ) as file:
             return json.load(file)
 
-    except (json.JSONDecodeError, OSError) as e:
-
-        logger.error(
-            "Gagal membaca laporan: %s",
-            e
+    except (json.JSONDecodeError, OSError):
+        logger.exception(
+            "Gagal membaca laporan %s",
+            nama_model
         )
 
         return {
@@ -381,25 +472,22 @@ def baca_laporan():
         }
 
 
-# ==================================================
-# ENDPOINT HEALTH CHECK
-# ==================================================
-
 @app.get("/api/health")
 def health_check():
 
     return {
         "status": "berjalan",
-        "model": MODEL_PATH.exists(),
-        "nama_model": "DriverWatch YOLO Classification",
+
+        "model": {
+            nama: path.exists()
+            for nama, path in MODEL_PATHS.items()
+        },
+
         "deteksi_wajah": FACE_MODEL_PATH.exists(),
+
         "face_detector": "MediaPipe Tasks"
     }
 
-
-# ==================================================
-# ENDPOINT PREDIKSI
-# ==================================================
 
 @app.post("/api/predict")
 @app.post("/predict")
@@ -453,53 +541,33 @@ async def predict(file: UploadFile = File(...)):
         )
 
     try:
-        # Klasifikasi menggunakan YOLOv8 Classification
-        hasil = model(
+        # Deteksi wajah dilakukan satu kali
+        wajah = deteksi_wajah(image)
+
+        # Prediksi model ALL
+        hasil_all = prediksi_satu_model(
+            "all",
             image,
-            verbose=False
-        )[0]
-
-        if hasil.probs is None:
-            raise RuntimeError(
-                "Model tidak menghasilkan probabilitas klasifikasi."
-            )
-
-        probabilities = hasil.probs.data.tolist()
-
-        confidence_scores = {
-            model.names[i]: round(float(score) * 100, 2)
-            for i, score in enumerate(probabilities)
-        }
-
-        confidence_scores = dict(
-            sorted(
-                confidence_scores.items(),
-                key=lambda item: item[1],
-                reverse=True
-            )
+            wajah
         )
 
-        prediksi = next(iter(confidence_scores))
-
-        confidence_tertinggi = confidence_scores[prediksi]
-
-        gambar_anotasi, jumlah_wajah = buat_gambar_anotasi(
+        # Prediksi model KELOMPOK
+        hasil_kelompok = prediksi_satu_model(
+            "kelompok",
             image,
-            prediksi,
-            confidence_tertinggi
+            wajah
         )
 
+        # Mengembalikan dua hasil secara terpisah
         return {
-            "prediksi": prediksi,
-            "confidence": confidence_scores,
-            "gambar_anotasi": gambar_anotasi,
-            "jumlah_wajah": jumlah_wajah
+            "all": hasil_all,
+            "kelompok": hasil_kelompok
         }
 
     except Exception as e:
 
         logger.exception(
-            "Proses prediksi gagal"
+            "Proses prediksi dua model gagal"
         )
 
         raise HTTPException(
@@ -508,39 +576,46 @@ async def predict(file: UploadFile = File(...)):
         )
 
 
-# ==================================================
-# ENDPOINT METRICS
-# ==================================================
-
 @app.get("/api/metrics")
 def get_metrics():
-    return baca_laporan()
+
+    return {
+        "all": baca_laporan("all"),
+        "kelompok": baca_laporan("kelompok")
+    }
 
 
-# ==================================================
-# ENDPOINT CONFUSION MATRIX
-# ==================================================
+@app.get("/api/confusion-matrix/{dataset}")
+def get_confusion_matrix(
+    dataset: str,
+    normalized: bool = False
+):
 
-@app.get("/api/confusion-matrix")
-@app.get("/confusion-matrix")
-def get_confusion_matrix():
-
-    if not CONFUSION_MATRIX_PATH.exists():
+    if dataset not in MODEL_PATHS:
         raise HTTPException(
             status_code=404,
-            detail="File confusion_matrix.png tidak ditemukan."
+            detail="Dataset tidak dikenal."
+        )
+
+    if normalized:
+        paths = CONFUSION_MATRIX_NORMALIZED_PATHS
+    else:
+        paths = CONFUSION_MATRIX_PATHS
+
+    path = paths[dataset]
+
+    if not path.exists():
+        raise HTTPException(
+            status_code=404,
+            detail=f"File confusion matrix tidak ditemukan: {path.name}"
         )
 
     return FileResponse(
-        str(CONFUSION_MATRIX_PATH),
+        str(path),
         media_type="image/png",
-        filename="confusion_matrix.png"
+        filename=path.name
     )
 
-
-# ==================================================
-# HALAMAN FRONTEND
-# ==================================================
 
 if STATIC_DIR.exists():
 
@@ -562,7 +637,7 @@ def home():
             "docs": "/docs"
         }
 
-    return FileResponse(str(index_path))
+    return FileResponse(index_path)
 
 
 @app.get("/tentang")
@@ -576,12 +651,8 @@ def tentang():
             detail="Halaman tentang tidak ditemukan."
         )
 
-    return FileResponse(str(tentang_path))
+    return FileResponse(tentang_path)
 
-
-# ==================================================
-# MENJALANKAN SERVER
-# ==================================================
 
 if __name__ == "__main__":
 
